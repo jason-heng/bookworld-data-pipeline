@@ -1,0 +1,12 @@
+# Environnement Python
+.venv/
+__pycache__/
+
+# Secrets (ne jamais publier)
+.env
+
+# Données brutes contenant des noms de clients (RGPD : non versionnées)
+data/sales_raw.csv
+
+# Notebooks
+.ipynb_checkpoints/
