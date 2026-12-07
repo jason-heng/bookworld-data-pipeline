@@ -54,7 +54,9 @@ CREATE TABLE exchange_rates (
     source           TEXT NOT NULL
 );
 
--- Ventes nettoyées, enrichies et pseudonymisées (sans nom ni prénom)
+-- Ventes nettoyées et enrichies. Minimisation RGPD : sans nom ni prénom des clients.
+-- Attention : ces données ne sont pas anonymes au sens strict, car order_id permet
+-- de retrouver le client dans le fichier brut sales_raw.csv.
 CREATE TABLE sales (
     order_id        TEXT PRIMARY KEY,
     order_date      TEXT NOT NULL,                -- format ISO AAAA-MM-JJ

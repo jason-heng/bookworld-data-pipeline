@@ -12,6 +12,7 @@ Pour le lancer :  python pipeline.py
 """
 
 import sqlite3
+import sys
 
 import pandas as pd
 import requests
@@ -53,16 +54,23 @@ def lire_referentiels():
         FROM countries
     """, connexion)
 
-    # Requête avec filtre : on garde seulement les canaux actifs
+    # Requête d'enrichissement : tous les canaux (même inactifs), pour la même raison que les pays :
+    # une vente passée par un canal aujourd'hui fermé reste une vraie vente
     canaux = pd.read_sql("""
         SELECT channel_code, channel_name, channel_group, acquisition_cost_gbp
         FROM channels
-        WHERE is_active = 1
     """, connexion)
 
+    # Requête avec filtre : la liste des canaux inactifs, utilisée pour un contrôle qualité
+    canaux_inactifs = pd.read_sql("""
+        SELECT channel_code
+        FROM channels
+        WHERE is_active = 0
+    """, connexion)["channel_code"].tolist()
+
     connexion.close()
-    print(f"Référentiels lus : {len(pays)} pays, {len(canaux)} canaux actifs")
-    return pays, canaux
+    print(f"Référentiels lus : {len(pays)} pays, {len(canaux)} canaux (inactifs : {canaux_inactifs})")
+    return pays, canaux, canaux_inactifs
 
 
 def scraper_catalogue():
@@ -159,6 +167,17 @@ def completer_pays(pays):
     return pays
 
 
+def verifier_canaux(ventes, canaux_inactifs):
+    """Signale les ventes passées par un canal inactif. Elles sont conservées, comme pour les pays inactifs."""
+    ventes_concernees = ventes[ventes["channel_code"].isin(canaux_inactifs)]
+
+    if len(ventes_concernees) > 0:
+        print(f"ATTENTION : {len(ventes_concernees)} vente(s) via un canal inactif "
+              f"{sorted(ventes_concernees['channel_code'].unique())} (conservées)")
+    else:
+        print(f"Contrôle canaux : aucune vente via un canal inactif {canaux_inactifs}")
+
+
 # ---------------------------------------------------------------------------
 # ÉTAPE 3 : enrichir les ventes et calculer le chiffre d'affaires
 # ---------------------------------------------------------------------------
@@ -173,6 +192,13 @@ def creer_table_livres(ventes, catalogue):
 
 def calculer_chiffre_affaires(ventes, livres, taux):
     """Ajoute le prix unitaire et calcule le chiffre d'affaires en livres et en euros."""
+    # Contrôle : les ventes dont le livre n'a pas été trouvé sur le site n'ont pas de prix.
+    # La jointure ci-dessous les retire : on les signale pour qu'elles ne disparaissent pas en silence.
+    sans_prix = ventes[~ventes["book_id"].isin(livres["book_id"])]
+    if len(sans_prix) > 0:
+        print(f"ATTENTION : {len(sans_prix)} vente(s) retirée(s), livre absent du site (donc sans prix) : "
+              f"{sorted(sans_prix['book_id'].unique())}")
+
     ventes = ventes.merge(livres[["book_id", "price_gbp"]], on="book_id")
     ventes = ventes.rename(columns={"price_gbp": "unit_price_gbp"})
 
@@ -238,13 +264,15 @@ def enregistrer_base_finale(pays, canaux, livres, taux_change, ventes, resultat)
 def main():
     print("--- 1. Récupération des données ---")
     ventes = lire_ventes()
-    pays, canaux = lire_referentiels()
+    nb_ventes_lues = len(ventes)   # retenu dès le départ, pour le contrôle final
+    pays, canaux, canaux_inactifs = lire_referentiels()
     catalogue = scraper_catalogue()
     taux_change = recuperer_taux_de_change()
 
     print("\n--- 2. Nettoyage ---")
     ventes = nettoyer_ventes(ventes)
     pays = completer_pays(pays)
+    verifier_canaux(ventes, canaux_inactifs)
 
     print("\n--- 3. Calcul du chiffre d'affaires ---")
     livres = creer_table_livres(ventes, catalogue)
@@ -254,8 +282,14 @@ def main():
     resultat = ventes_par_pays(ventes, pays)
     print(resultat.to_string(index=False))
 
-    # Vérification : aucune vente ne doit être perdue en route
-    print(f"\nTotal des commandes : {resultat['total_orders'].sum()} (attendu : {len(ventes)})")
+    # Vérification : on compare au nombre de ventes du fichier de départ,
+    # AVANT nettoyage et jointures, sinon une vente perdue en route ne serait pas détectée
+    total = resultat["total_orders"].sum()
+    if total == nb_ventes_lues:
+        print(f"\nContrôle : {total} ventes agrégées sur {nb_ventes_lues} lues, aucune vente perdue")
+    else:
+        print(f"\nATTENTION : {total} ventes agrégées sur {nb_ventes_lues} lues, "
+              f"{nb_ventes_lues - total} vente(s) perdue(s) (voir les messages ci-dessus)")
 
     print("\n--- 5. Enregistrement ---")
     enregistrer_base_finale(pays, canaux, livres, taux_change, ventes, resultat)
@@ -264,9 +298,14 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    # En cas d'erreur, on quitte avec le code 1 (= échec) : un outil de planification
+    # comme cron ou Airflow peut ainsi détecter que le pipeline n'a pas fonctionné
     except FileNotFoundError as erreur:
         print(f"ERREUR : fichier introuvable -> {erreur}")
+        sys.exit(1)
     except requests.RequestException as erreur:
         print(f"ERREUR : le site ou l'API ne répond pas -> {erreur}")
+        sys.exit(1)
     except Exception as erreur:
         print(f"ERREUR : le pipeline s'est arrêté -> {erreur}")
+        sys.exit(1)

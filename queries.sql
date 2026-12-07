@@ -12,8 +12,16 @@ SELECT country_code, country_name, currency_code, vat_rate, region, is_active
 FROM countries;
 
 
--- 2. Requête avec filtre : les canaux de vente actifs
---    On ne garde que les canaux encore utilisés (is_active = 1).
+-- 2. Requête d'enrichissement : les canaux de vente
+--    Même logique que pour les pays : on prend tous les canaux, même inactifs,
+--    pour ne perdre aucune vente passée par un canal aujourd'hui fermé.
 SELECT channel_code, channel_name, channel_group, acquisition_cost_gbp
+FROM channels;
+
+
+-- 3. Requête avec filtre : les canaux inactifs
+--    Sert à un contrôle qualité : le pipeline signale les ventes passées
+--    par un canal inactif (elles sont conservées, comme pour les pays).
+SELECT channel_code
 FROM channels
-WHERE is_active = 1;
+WHERE is_active = 0;
