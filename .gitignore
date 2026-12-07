@@ -10,3 +10,6 @@ data/sales_raw.csv
 
 # Notebooks
 .ipynb_checkpoints/
+
+# Fichiers temporaires de Word (créés quand un document est ouvert)
+~$*
